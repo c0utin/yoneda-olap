@@ -5,7 +5,10 @@ CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -fPIC
 LIBS := -lroaring -lutf8proc
 
 .PHONY: all test demo benchmark parser
-all: build/yoneda build/yoneda.duckdb_extension build/duckdb build/vision build/transactions
+all: build/yoneda build/yoneda.duckdb_extension build/duckdb build/vision build/video build/transactions
+
+build/video: src/video.cpp src/terms.hpp Makefile | build
+	$(CXX) $(CXXFLAGS) $< -lutf8proc -o $@
 
 build/transactions: tests/transactions.cpp build/libduckdb.so $(HEADERS)/duckdb.hpp Makefile
 	$(CXX) -std=c++17 -O1 -Wall -Wextra -isystem $(HEADERS) $< -Lbuild -lduckdb -Wl,-rpath,'$$ORIGIN' -o $@
@@ -74,6 +77,7 @@ test: all parser
 	bash tests/segments.sh
 	bash tests/learn.sh
 	bash tests/vision.sh
+	bash tests/video.sh
 	bash tests/language.sh
 	build/transactions $$(mktemp -d)
 	node tests/watch.mjs
@@ -84,6 +88,7 @@ benchmark: all
 	node benchmarks/text/beir.mjs fts
 	bash benchmarks/vision/run.sh
 	bash benchmarks/vision/photos.sh
+	bash benchmarks/video/run.sh
 
 demo: all
 	test -d build/support.yoneda || build/yoneda build build/support.yoneda tickets.txt examples.txt
