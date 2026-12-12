@@ -5,7 +5,7 @@ CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -fPIC
 LIBS := -lroaring -lutf8proc
 
 .PHONY: all test demo benchmark parser
-all: build/yoneda build/yoneda.duckdb_extension build/duckdb build/transactions
+all: build/yoneda build/yoneda.duckdb_extension build/duckdb build/vision build/transactions
 
 build/transactions: tests/transactions.cpp build/libduckdb.so $(HEADERS)/duckdb.hpp Makefile
 	$(CXX) -std=c++17 -O1 -Wall -Wextra -isystem $(HEADERS) $< -Lbuild -lduckdb -Wl,-rpath,'$$ORIGIN' -o $@
@@ -32,6 +32,9 @@ build/dependency.so: src/dependency.cpp src/dependency.hpp build/udpipe.o Makefi
 	$(CXX) $(CXXFLAGS) -shared -isystem build/udpipe-1.3.1/src_lib_only $< build/udpipe.o -lutf8proc -o $@
 
 parser: build/dependency.so build/ewt.udpipe
+
+build/vision: build/vision.o
+	$(CXX) $< -lpng -lutf8proc -o $@
 
 build:
 	mkdir -p $@
@@ -70,6 +73,7 @@ test: all parser
 	bash tests/integration.sh
 	bash tests/segments.sh
 	bash tests/learn.sh
+	bash tests/vision.sh
 	bash tests/language.sh
 	build/transactions $$(mktemp -d)
 	node tests/watch.mjs
@@ -78,6 +82,8 @@ test: all parser
 benchmark: all
 	node benchmarks/text/beir.mjs yoneda
 	node benchmarks/text/beir.mjs fts
+	bash benchmarks/vision/run.sh
+	bash benchmarks/vision/photos.sh
 
 demo: all
 	test -d build/support.yoneda || build/yoneda build build/support.yoneda tickets.txt examples.txt

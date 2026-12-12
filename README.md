@@ -31,7 +31,7 @@ The literal query finds nothing. Expansion finds IDs 1 and 8: `(mobile OR phone)
 
 ## Open evaluations
 
-`make benchmark` downloads checksummed public data. The [BEIR comparison](benchmarks/text/README.md) covers 623 SciFact and NFCorpus test queries. Expansion alone slightly improved SciFact nDCG@10 and lowered NFCorpus nDCG@10. Node.js 18+ runs the evaluation harness, not the storage engine.
+`make benchmark` downloads checksummed public data. The [BEIR comparison](benchmarks/text/README.md) covers 623 SciFact and NFCorpus test queries. Expansion alone slightly improved SciFact nDCG@10 and lowered NFCorpus nDCG@10. The [image benchmark](benchmarks/vision/README.md) uses ten digit-name queries against 10,000 held-out MNIST images, plus a separate PNG spatial-order test. On 100 Flickr8k photos with 500 captions, local CLIP ViT-B/32 retrieves the right photo in the top 10 for 475 captions; Yoneda's caption grounding manages 88, so it does not compete with neural encoders on natural photos. Node.js 18+ runs the evaluation harness, not the storage engine.
 
 ## Build and refresh an index
 
