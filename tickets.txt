@@ -1,0 +1,8 @@
+Refund missing in the phone app.
+Desktop refund request timed out.
+Phone charge appears twice.
+Mobile payment declined at checkout.
+Cannot renew an inactive subscription.
+Active subscription shows the wrong price.
+Phone browser crashes on startup.
+Refund status is pending on mobile.

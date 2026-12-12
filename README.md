@@ -1,1 +1,79 @@
-# yoneda-olap
+# Yoneda storage for DuckDB
+
+Yoneda is a C++17 `StorageExtension` for DuckDB 1.4.4. DuckDB handles SQL, joins, and aggregation. Yoneda owns the files and evaluates keyword search against compressed bitmaps before reading matching documents. No database server, embedding model, or Python runtime is involved.
+
+## Run on Linux x86-64
+
+```sh
+sudo apt-get install g++ make curl unzip perl libroaring-dev libutf8proc-dev libpng-dev nodejs
+make -j3 demo
+make test
+build/duckdb -unsigned
+```
+
+The build downloads and checksums the pinned DuckDB headers, library, and CLI. Keep the extension beside `libduckdb.so`. Use `-unsigned` only in a trusted development session with locally built code.
+
+```sql
+LOAD './build/yoneda.duckdb_extension';
+ATTACH 'build/support.yoneda' AS support (TYPE yoneda, READ_ONLY);
+FROM support.aliases;
+FROM support.documents;
+FROM yoneda_search('support', 'mobile reimbursement', expand=false);
+FROM yoneda_search('support', 'mobile reimbursement');
+EXPLAIN SELECT body FROM support.documents WHERE yoneda_match('support', id, 'mobile reimbursement');
+FROM yoneda_rank('support', 'mobile reimbursement', k=5, expand=true, rm3=false);
+```
+
+The literal query finds nothing. Expansion finds IDs 1 and 8: `(mobile OR phone) AND (reimbursement OR refund)`. ID 1 contains neither query word. `support.aliases` reports shared and total frame counts. `EXPLAIN` shows `Yoneda bitmap` when DuckDB pushes the constant match predicate into the document scan. Other expressions such as SQL `OR` can use the scalar fallback.
+
+`yoneda_search` and `yoneda_match` interpret whitespace as AND, `|` as OR between clauses, and `-word` as exclusion. An empty query returns no matches. `yoneda_rank` instead treats the input as a bag of distinct words and accepts partial matches. It takes the best weighted BM25 contribution per word (exact 1, apposition 0.5, alias 0.3) and breaks ties by ascending ID. `rm3=true` enables pseudo-relevance feedback. `yoneda_votes` counts distinct matching visual atoms per document.
+
+## Build and refresh an index
+
+```sh
+build/yoneda build support.yoneda tickets.txt examples.txt
+build/yoneda learn support.yoneda examples.txt
+```
+
+Supply UTF-8 files, one document or observation per line. IDs start at 1 in input order. `build` requires a new directory. `learn` publishes all three model files together without changing the postings. Rebuild indexes made by the old `YONEDA1` prototype from source.
+
+## SQL writes append immutable segments
+
+```sql
+LOAD './build/yoneda.duckdb_extension';
+COPY (VALUES ('first document'), ('second document')) TO 'notes.yoneda' (FORMAT yoneda);
+COPY (SELECT 'another document') TO 'notes.yoneda' (FORMAT yoneda);
+ATTACH 'notes.yoneda' AS notes (TYPE yoneda, READ_ONLY);
+FROM notes.documents;
+```
+
+Each nonempty `COPY` writes one non-null VARCHAR column and publishes one segment. Use `ORDER BY` when input order matters. A new index starts with no learned aliases. Attachments pin a read-only snapshot; detach and reattach to see later copies or learning. `COPY` is an external file operation outside DuckDB rollback. There is no row-level `INSERT`, `UPDATE`, or `DELETE` on the views.
+
+Run `build/yoneda compact notes.yoneda` once or supervise `build/yoneda watch notes.yoneda` as a separate Linux process. The watcher compacts at eight segments. Compaction streams the original bodies in ID order and rebuilds one segment. A single writer lock serializes append and compaction; existing readers retain open files. The writer syncs files before swapping `CURRENT` by rename. An interrupted process may leave an unreferenced part directory. Use trusted local storage with POSIX locking and rename semantics.
+
+| File | What the engine reads |
+|---|---|
+| `CURRENT` | YONEDA2 version, model and ordered segment directories |
+| `lexicon` | Term → byte ranges, loaded at attach |
+| `aliases`, `senses`, `appositions` | Verified pairs, disambiguating cues and acronym definitions |
+| `postings` | Portable CRoaring bitmaps and optional 32-bit term frequencies |
+| `lengths` | Document token counts, loaded once on first ranking |
+| `offsets` | Adjacent 64-bit little-endian boundaries for each requested body |
+| `documents` | UTF-8 bodies, read for projection, phrase verification and feedback |
+
+The builder lowercases Unicode words and indexes ordered `left _ right` frames. Disconnected groups of frames with sufficient support form separate senses. A cue in a query can select a sense; reverse expansion requires a cue in the document. The learner proposes pairs with 64 integer MinHashes in 32 two-row bands on frames with 2–35 fillers. Verification requires two shared frames, at least 60% Jaccard similarity, no explicit or morphological opposition, and co-occurrence below 12% of the rarer term's lines. Strongest pairs merge first; every cross-pair must pass and classes stop at eight members.
+
+## Scope and scale
+
+`make test` compares indexed results with a scan on 100,000 synthetic documents, checks pushdown and verifies that relearning changes results without rewriting postings. To exercise larger document IDs with the same five-word vocabulary:
+
+```sh
+awk 'BEGIN {for(i=1;i<=10000000;i++) print (i%3?"desktop":"phone"),(i%5?"store":"refund"),"Ação"}' | build/yoneda build build/scale.yoneda /dev/stdin examples.txt
+build/duckdb -unsigned -bail -c "LOAD './build/yoneda.duckdb_extension'; ATTACH 'build/scale.yoneda' AS y (TYPE yoneda, READ_ONLY); SELECT count(*),min(id),max(id),count(*) FILTER (WHERE id%15!=0) AS wrong FROM yoneda_search('y','mobile reimbursement AÇÃO');"
+```
+
+Expected: 666,666 matches, IDs 15 through 9,999,990 in steps of 15, zero wrong. This checks storage and set algebra. MinHash can miss candidates. Vocabulary, discovery state and ranking candidates must fit in memory. The index supports at most 4,294,967,295 documents.
+
+## Cohomology audit
+
+The learner writes a `cohomology` audit per word: H0 and H1 over F2 of its frame graph, and the extra H1 classes that block extending one label across strongly supported senses. This is exact for that graph, but the graph is a heuristic, not the paper's sheaf.

@@ -1,0 +1,24 @@
+The refund arrived yesterday.
+The reimbursement arrived today.
+Your refund is pending.
+Your reimbursement is late.
+Request a refund online.
+Request a reimbursement online.
+My refund failed again.
+Open the mobile app.
+Open the phone app.
+Use a mobile browser.
+Use a phone browser.
+Check your mobile settings.
+Check your phone settings.
+The payment succeeded yesterday.
+The charge succeeded today.
+My payment failed again.
+My charge failed twice.
+Your payment was reversed.
+Your charge was disputed.
+The account is active today.
+The account is inactive today.
+Show only active subscriptions.
+Show only inactive subscriptions.
+Compare active versus inactive plans.
