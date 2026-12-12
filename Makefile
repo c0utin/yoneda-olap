@@ -4,11 +4,34 @@ HEADERS := build/duckdb-1.4.4/src/include
 CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -fPIC
 LIBS := -lroaring -lutf8proc
 
-.PHONY: all test demo
+.PHONY: all test demo parser
 all: build/yoneda build/yoneda.duckdb_extension build/duckdb build/transactions
 
 build/transactions: tests/transactions.cpp build/libduckdb.so $(HEADERS)/duckdb.hpp Makefile
 	$(CXX) -std=c++17 -O1 -Wall -Wextra -isystem $(HEADERS) $< -Lbuild -lduckdb -Wl,-rpath,'$$ORIGIN' -o $@
+
+# Optional dependency parser: build/dependency.so plus build/ewt.udpipe; enable with YONEDA_UDPIPE=$$PWD/build.
+build/ud.tgz: | build
+	curl -fLsS https://codeload.github.com/ufal/udpipe/tar.gz/refs/tags/v1.3.1 -o $@.tmp
+	echo '32c3220585ba0c82a9ebbd63ecaa0d93afb32d277d57b45eedc82398dc77f5dc  $@.tmp' | sha256sum -c
+	mv $@.tmp $@
+
+build/ewt.udpipe: | build
+	curl -fLsS https://lindat.mff.cuni.cz/repository/xmlui/bitstream/handle/11234/1-3131/english-ewt-ud-2.5-191206.udpipe -o $@.tmp
+	echo '784bd0fa85e3d831fd02a55290d0acfd05c953159dc38cc33d52e1b28add9957  $@.tmp' | sha256sum -c
+	mv $@.tmp $@
+
+build/udpipe-1.3.1/src_lib_only/udpipe.cpp: build/ud.tgz
+	tar xzf $< -C build udpipe-1.3.1/src_lib_only
+	touch $@
+
+build/udpipe.o: build/udpipe-1.3.1/src_lib_only/udpipe.cpp
+	$(CXX) -std=c++11 -O2 -fPIC -w -c $< -o $@
+
+build/dependency.so: src/dependency.cpp src/dependency.hpp build/udpipe.o Makefile
+	$(CXX) $(CXXFLAGS) -shared -isystem build/udpipe-1.3.1/src_lib_only $< build/udpipe.o -lutf8proc -o $@
+
+parser: build/dependency.so build/ewt.udpipe
 
 build:
 	mkdir -p $@
@@ -43,10 +66,11 @@ build/yoneda.duckdb_extension: build/storage.o build/writer.o build/learn.o buil
 	# DuckDB append_metadata.cmake format: eight reversed slots and an unsigned footer.
 	perl -e 'print "\0\x93\x04\x10duckdb_signature\x80\x04", pack("(a32)8", "", "", "", "CPP", "v0.1.0", "$(VERSION)", "linux_amd64", "4"), "\0" x 256' >> $@
 
-test: all
+test: all parser
 	bash tests/integration.sh
 	bash tests/segments.sh
 	bash tests/learn.sh
+	bash tests/language.sh
 	build/transactions $$(mktemp -d)
 	node tests/watch.mjs
 
