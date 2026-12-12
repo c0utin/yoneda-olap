@@ -4,7 +4,7 @@ HEADERS := build/duckdb-1.4.4/src/include
 CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -fPIC
 LIBS := -lroaring -lutf8proc
 
-.PHONY: all test demo benchmark parser
+.PHONY: all test demo benchmark parser verify
 all: build/yoneda build/yoneda.duckdb_extension build/duckdb build/vision build/video build/transactions
 
 build/video: src/video.cpp src/terms.hpp Makefile | build
@@ -89,6 +89,9 @@ benchmark: all
 	bash benchmarks/vision/run.sh
 	bash benchmarks/vision/photos.sh
 	bash benchmarks/video/run.sh
+
+verify: all
+	bash verification/run.sh
 
 demo: all
 	test -d build/support.yoneda || build/yoneda build build/support.yoneda tickets.txt examples.txt
