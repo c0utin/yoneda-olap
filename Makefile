@@ -4,7 +4,7 @@ HEADERS := build/duckdb-1.4.4/src/include
 CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -fPIC
 LIBS := -lroaring -lutf8proc
 
-.PHONY: all test demo parser
+.PHONY: all test demo benchmark parser
 all: build/yoneda build/yoneda.duckdb_extension build/duckdb build/transactions
 
 build/transactions: tests/transactions.cpp build/libduckdb.so $(HEADERS)/duckdb.hpp Makefile
@@ -73,6 +73,11 @@ test: all parser
 	bash tests/language.sh
 	build/transactions $$(mktemp -d)
 	node tests/watch.mjs
+	node benchmarks/text/beir.mjs test
+
+benchmark: all
+	node benchmarks/text/beir.mjs yoneda
+	node benchmarks/text/beir.mjs fts
 
 demo: all
 	test -d build/support.yoneda || build/yoneda build build/support.yoneda tickets.txt examples.txt

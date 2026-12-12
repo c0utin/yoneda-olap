@@ -8,6 +8,7 @@ Yoneda is a C++17 `StorageExtension` for DuckDB 1.4.4. DuckDB handles SQL, joins
 sudo apt-get install g++ make curl unzip perl libroaring-dev libutf8proc-dev libpng-dev nodejs
 make -j3 demo
 make test
+make benchmark
 build/duckdb -unsigned
 ```
 
@@ -27,6 +28,10 @@ FROM yoneda_rank('support', 'mobile reimbursement', k=5, expand=true, rm3=false)
 The literal query finds nothing. Expansion finds IDs 1 and 8: `(mobile OR phone) AND (reimbursement OR refund)`. ID 1 contains neither query word. `support.aliases` reports shared and total frame counts. `EXPLAIN` shows `Yoneda bitmap` when DuckDB pushes the constant match predicate into the document scan. Other expressions such as SQL `OR` can use the scalar fallback.
 
 `yoneda_search` and `yoneda_match` interpret whitespace as AND, `|` as OR between clauses, and `-word` as exclusion. An empty query returns no matches. `yoneda_rank` instead treats the input as a bag of distinct words and accepts partial matches. It takes the best weighted BM25 contribution per word (exact 1, apposition 0.5, alias 0.3) and breaks ties by ascending ID. `rm3=true` enables pseudo-relevance feedback. `yoneda_votes` counts distinct matching visual atoms per document.
+
+## Open evaluations
+
+`make benchmark` downloads checksummed public data. The [BEIR comparison](benchmarks/text/README.md) covers 623 SciFact and NFCorpus test queries. Expansion alone slightly improved SciFact nDCG@10 and lowered NFCorpus nDCG@10. Node.js 18+ runs the evaluation harness, not the storage engine.
 
 ## Build and refresh an index
 
