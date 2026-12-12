@@ -38,8 +38,11 @@ class Snapshot {
 
   public:
     uint64_t count = 0;
+    Manifest manifest;
+    Roaring deleted;
+    std::vector<uint64_t> ends; // last ID of each segment, in manifest order
     std::vector<Edge> edges;
-    explicit Snapshot(const fs::path &dir);
+    explicit Snapshot(const fs::path &dir, const Manifest *replacement = nullptr);
     ~Snapshot();
     std::string document(uint32_t id) const;
     Roaring search(const std::string &query, bool expand) const;

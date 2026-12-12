@@ -89,12 +89,25 @@ struct Snapshot::Segment {
 };
 
 Snapshot::~Snapshot() = default;
-Snapshot::Snapshot(const fs::path &dir) {
+Snapshot::Snapshot(const fs::path &dir, const Manifest *replacement) {
     Lock lock(dir, LOCK_SH);
-    auto manifest = Manifest::read(dir);
+    manifest = Manifest::read(dir);
+    if (replacement) {
+        // A concurrent commit may have collected a segment this transaction still names.
+        if (replacement->model != manifest.model ||
+            any_of(replacement->segments.begin(), replacement->segments.end(),
+                   [&](auto &s) { return !fs::is_directory(dir / s); }))
+            throw runtime_error("Yoneda write conflict: retry transaction");
+        manifest = *replacement;
+    }
     for (auto &name : manifest.segments) {
         segments.push_back(make_unique<Segment>(dir / name, count));
+        auto removed = tombstones(dir / name);
+        if (!removed.isEmpty() && (removed.minimum() <= count || removed.maximum() > segments.back()->end))
+            throw runtime_error("Invalid deleted ID");
+        deleted |= removed;
         count = segments.back()->end;
+        ends.push_back(count);
     }
     auto model = dir / manifest.model;
     metadata(model / "aliases", [&](auto &in) {
@@ -250,6 +263,7 @@ Roaring Snapshot::search(const string &query, bool expand) const {
         if (positive.empty()) {
             positive.emplace_back();
             positive.front().addRange(1, count + 1);
+            positive.front() -= deleted;
         }
         sort(positive.begin(), positive.end(),
              [](auto &a, auto &b) { return a.cardinality() < b.cardinality(); });
@@ -293,7 +307,8 @@ vector<Hit> Snapshot::rank(const string &query, bool expand, size_t k, bool rm3)
     }
     if (!total)
         return {};
-    const double avg = double(total) / count;
+    const auto live = count - deleted.cardinality();
+    const double avg = double(total) / live;
     auto tokens = words(query);
     set<string> seen;
     unordered_map<uint32_t, double> scores;
@@ -302,7 +317,7 @@ vector<Hit> Snapshot::rank(const string &query, bool expand, size_t k, bool rm3)
         for (auto &alt : alternatives(context, pos, aliases_enabled, true)) {
             auto &p = alt.posting;
             auto df = p.ids.cardinality();
-            double idf = log1p((count - df + 0.5) / (df + 0.5));
+            double idf = log1p((live - df + 0.5) / (df + 0.5));
             size_t i = 0, s = 0;
             for (auto id : p.ids) {
                 while (segments[s]->end < id)
@@ -342,7 +357,7 @@ vector<Hit> Snapshot::rank(const string &query, bool expand, size_t k, bool rm3)
     vector<pair<string, double>> selected;
     double sum = 0;
     for (auto &[neg, term] : candidates) {
-        if (lookup(term).ids.cardinality() * 10 > count)
+        if (lookup(term).ids.cardinality() * 10 > live)
             continue;
         selected.emplace_back(term, -neg);
         sum -= neg;

@@ -47,9 +47,9 @@ ATTACH 'notes.yoneda' AS notes (TYPE yoneda, READ_ONLY);
 FROM notes.documents;
 ```
 
-Each nonempty `COPY` writes one non-null VARCHAR column and publishes one segment. Use `ORDER BY` when input order matters. A new index starts with no learned aliases. Attachments pin a read-only snapshot; detach and reattach to see later copies or learning. `COPY` is an external file operation outside DuckDB rollback. There is no row-level `INSERT`, `UPDATE`, or `DELETE` on the views.
+Each nonempty `COPY` writes one non-null VARCHAR column and publishes one segment. Use `ORDER BY` when input order matters. A new index starts with no learned aliases. Attachments pin a read-only snapshot; detach and reattach to see later copies or learning. `COPY` is an external file operation outside DuckDB rollback. For row-level `INSERT`, `UPDATE` and `DELETE` inside DuckDB transactions, see [Transactional writes](#transactional-writes).
 
-Run `build/yoneda compact notes.yoneda` once or supervise `build/yoneda watch notes.yoneda` as a separate Linux process. The watcher compacts at eight segments. Compaction streams the original bodies in ID order and rebuilds one segment. A single writer lock serializes append and compaction; existing readers retain open files. The writer syncs files before swapping `CURRENT` by rename. An interrupted process may leave an unreferenced part directory. Use trusted local storage with POSIX locking and rename semantics.
+Run `build/yoneda compact notes.yoneda` once or supervise `build/yoneda watch notes.yoneda` as a separate Linux process. The watcher compacts at eight segments. Compaction streams the original bodies in ID order and rebuilds one segment. A single writer lock serializes append and compaction; existing readers retain open files. The writer syncs files before swapping `CURRENT` by rename. An interrupted process may leave an unreferenced part directory; the next publish removes it. Use trusted local storage with POSIX locking and rename semantics.
 
 | File | What the engine reads |
 |---|---|
@@ -73,6 +73,10 @@ build/duckdb -unsigned -bail -c "LOAD './build/yoneda.duckdb_extension'; ATTACH 
 ```
 
 Expected: 666,666 matches, IDs 15 through 9,999,990 in steps of 15, zero wrong. This checks storage and set algebra. MinHash can miss candidates. Vocabulary, discovery state and ranking candidates must fit in memory. The index supports at most 4,294,967,295 documents.
+
+## Transactional writes
+
+Attach without `READ_ONLY` to run `INSERT INTO y.documents(body) ...`, `UPDATE y.documents SET body = ... WHERE ...` and `DELETE FROM y.documents WHERE ...` inside ordinary DuckDB transactions. A transaction reads a fixed snapshot plus its own writes, including through `yoneda_search` and `yoneda_rank`. Each statement rewrites only the segments holding touched IDs and appends inserts as a new segment; commit publishes them with one atomic `CURRENT` swap. If another writer committed first, commit fails with `write conflict: retry transaction` and nothing is published (first committer wins, per index, across processes). IDs are assigned in order and never reused; deleted IDs are kept as tombstones until `yoneda compact`, and BM25 counts only live documents. Staged directories of crashed writers are removed by the next publish. `tests/transactions.cpp` checks this with concurrent sessions in separate DuckDB instances and a killed writer process. The schema is fixed: DDL, explicit IDs, `RETURNING` and `ON CONFLICT` are rejected.
 
 ## Cohomology audit
 

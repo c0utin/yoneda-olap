@@ -9,12 +9,12 @@ template <class T> static void binary(ofstream &out, const T &value) {
 }
 
 Writer::Writer(const fs::path &path, bool compact)
-    : dir(path), writer_lock(path, LOCK_EX, true), stage(path), compacting(compact),
+    : dir(path), writer_lock(in_place, path, LOCK_EX, true), stage(path), compacting(compact),
       docs(output(stage.path / "documents")), offsets(output(stage.path / "offsets")),
       lengths(output(stage.path / "lengths")) {
     Lock lock(dir, LOCK_SH);
     if (fs::exists(dir / "CURRENT")) {
-        segments = Manifest::read(dir).segments;
+        auto segments = Manifest::read(dir).segments;
         for (auto &seg : segments) {
             auto size = fs::file_size(dir / seg / "lengths");
             if (!size || size % 4 || fs::file_size(dir / seg / "offsets") != 2 * size + 8)
@@ -47,7 +47,18 @@ void Writer::add(const string &body, const vector<string> &tokens) {
     }
 }
 
-void Writer::finish() {
+Writer::Writer(const fs::path &path, uint64_t first)
+    : dir(path), stage(path), compacting(false), last(first), docs(output(stage.path / "documents")),
+      offsets(output(stage.path / "offsets")), lengths(output(stage.path / "lengths")) {
+    binary(offsets, end);
+}
+
+void Writer::erase_slot() {
+    add("", {});
+    deleted.add(last);
+}
+
+string Writer::seal() {
     if (!rows)
         throw runtime_error("No documents to publish");
     docs.close();
@@ -65,6 +76,34 @@ void Writer::finish() {
     }
     data.close();
     lex.close();
+    terms.clear(); // a staged transaction writer lives until commit
+    if (!deleted.isEmpty()) {
+        string bytes(deleted.getSizeInBytes(), '\0');
+        deleted.write(bytes.data());
+        auto out = output(stage.path / "deleted");
+        out << bytes;
+        out.close();
+    }
+    return stage.path.filename();
+}
+
+void commit(const fs::path &dir, const Manifest &base, const Manifest &next, Staged &staged) {
+    Lock writer(dir, LOCK_EX, true);
+    for (auto &[name, w] : staged)
+        w->stage.flush();
+    Lock lock(dir, LOCK_EX);
+    auto current = Manifest::read(dir);
+    if (current.segments != base.segments || current.model != base.model)
+        throw runtime_error("Yoneda write conflict: retry transaction");
+    next.publish(dir, staged.begin()->second->stage.path);
+    for (auto &[name, w] : staged)
+        w->stage.published = true;
+    sync_path(dir);
+    collect(dir, next);
+}
+
+void Writer::finish() {
+    seal();
     stage.flush();
     Lock lock(dir, LOCK_EX);
     auto next = fs::exists(dir / "CURRENT") ? Manifest::read(dir) : Manifest{};
@@ -84,9 +123,7 @@ void Writer::finish() {
     if (model)
         model->published = true;
     sync_path(dir);
-    if (compacting)
-        for (auto &seg : segments)
-            fs::remove_all(dir / seg);
+    collect(dir, next);
 }
 
 void refresh(const fs::path &dir, const string &examples) {
@@ -95,19 +132,20 @@ void refresh(const fs::path &dir, const string &examples) {
     stage.flush();
     Lock lock(dir, LOCK_EX);
     auto next = Manifest::read(dir);
-    auto old = next.model;
     next.model = stage.path.filename();
     next.publish(dir, stage.path);
     stage.published = true;
     sync_path(dir);
-    fs::remove_all(dir / old);
+    collect(dir, next);
 }
 
 void compact(const fs::path &dir) {
     Writer writer(dir, true);
     {
         Lock lock(dir, LOCK_SH);
+        uint64_t id = 0;
         for (auto &name : Manifest::read(dir).segments) {
+            auto deleted = tombstones(dir / name);
             ifstream docs(dir / name / "documents", ios::binary),
                 offsets(dir / name / "offsets", ios::binary);
             docs.exceptions(ios::failbit | ios::badbit);
@@ -123,7 +161,10 @@ void compact(const fs::path &dir) {
                 if (pos) {
                     string body(end - prev, '\0');
                     docs.read(body.data(), body.size());
-                    writer.add(body, words(body));
+                    if (deleted.contains(++id))
+                        writer.erase_slot();
+                    else
+                        writer.add(body, words(body));
                 }
                 prev = end;
             }

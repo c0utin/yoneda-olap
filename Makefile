@@ -5,7 +5,10 @@ CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -fPIC
 LIBS := -lroaring -lutf8proc
 
 .PHONY: all test demo
-all: build/yoneda build/yoneda.duckdb_extension build/duckdb
+all: build/yoneda build/yoneda.duckdb_extension build/duckdb build/transactions
+
+build/transactions: tests/transactions.cpp build/libduckdb.so $(HEADERS)/duckdb.hpp Makefile
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -isystem $(HEADERS) $< -Lbuild -lduckdb -Wl,-rpath,'$$ORIGIN' -o $@
 
 build:
 	mkdir -p $@
@@ -44,6 +47,7 @@ test: all
 	bash tests/integration.sh
 	bash tests/segments.sh
 	bash tests/learn.sh
+	build/transactions $$(mktemp -d)
 	node tests/watch.mjs
 
 demo: all
